@@ -1,0 +1,118 @@
+---
+title: "BEACONs Disturbance Mapping Dashboard"
+format: dashboard
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(sf)
+library(leaflet)
+library(dplyr)
+library(htmltools)
+
+gpkg <- "../data/mapping_extent.gpkg"
+
+exclude_layers <- c("yg_bp_mapping_extent", "mapped_by_YG&BP", "not_mapped_by_YG&BP")
+
+layer_names <- setdiff(st_layers(gpkg)$name, exclude_layers)
+
+layers <- lapply(layer_names, function(l) {
+  st_read(gpkg, layer = l, quiet = TRUE) |>
+    st_make_valid() |>
+    st_transform(4326)
+})
+names(layers) <- layer_names
+
+layer_colors <- c(
+  bnd = "#000000",
+  grid = "#666666",
+  fda = "#3182bd",
+  bp_mapping_extent = "#1b9e77",
+  yg_mapping_extent = "#d95f02",
+  bead_extent = "#7570b3"
+)
+
+bounds <- st_bbox(do.call(c, lapply(layers, st_geometry)))
+
+make_popups <- function(sf_layer, label) {
+  attrs <- st_drop_geometry(sf_layer)
+  attrs <- attrs[, !names(attrs) %in% c("Shape_Length", "Shape_Area"), drop = FALSE]
+  if (ncol(attrs) == 0) {
+    return(rep(sprintf("<b>%s</b>", htmlEscape(label)), nrow(sf_layer)))
+  }
+  popups <- apply(attrs, 1, function(row) {
+    rows <- paste0(
+      "<b>", htmlEscape(names(attrs)), ":</b> ", htmlEscape(row),
+      collapse = "<br/>"
+    )
+    sprintf("<b>%s</b><br/>%s", htmlEscape(label), rows)
+  })
+  unname(popups)
+}
+```
+
+## Row
+
+```{r}
+#| title: "Mapping Extent"
+
+map <- leaflet() |>
+  addProviderTiles(providers$Esri.WorldTopoMap, group = "Topographic") |>
+  addProviderTiles(providers$Esri.WorldImagery, group = "Imagery") |>
+  addProviderTiles(providers$Esri.WorldGrayCanvas, group = "Grey (ESRI)") |>
+  fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+
+no_fill_layers <- c(bnd = 2, grid = 1)
+
+for (i in seq_along(layers)) {
+  nm <- layer_names[i]
+  col <- layer_colors[[nm]]
+
+  popups <- make_popups(layers[[i]], nm)
+
+  if (nm %in% names(no_fill_layers)) {
+    map <- map |>
+      addPolygons(
+        data = layers[[i]],
+        group = nm,
+        color = col,
+        weight = no_fill_layers[[nm]],
+        fill = FALSE,
+        label = nm,
+        popup = popups,
+        highlightOptions = highlightOptions(weight = 3, bringToFront = TRUE)
+      )
+  } else {
+    map <- map |>
+      addPolygons(
+        data = layers[[i]],
+        group = nm,
+        color = col,
+        weight = 1,
+        fillOpacity = 0.2,
+        label = nm,
+        popup = popups,
+        highlightOptions = highlightOptions(weight = 3, bringToFront = TRUE)
+      )
+  }
+}
+
+legend_order <- c(
+  "bnd", "grid", "fda", "bp_mapping_extent", "yg_mapping_extent", "bead_extent"
+)
+
+map <- map |>
+  addLayersControl(
+    baseGroups = c("Topographic", "Imagery", "Grey (ESRI)"),
+    overlayGroups = legend_order,
+    options = layersControlOptions(collapsed = FALSE)
+  )
+
+for (nm in setdiff(layer_names, "bnd")) {
+  map <- map |> hideGroup(nm)
+}
+
+map
+```
